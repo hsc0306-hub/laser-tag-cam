@@ -164,6 +164,13 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 #gun.kick{transform:translateX(-30%) translateY(18px) rotate(-3deg);transition:none}
 #gun.big{transform:translateX(-30%) translateY(40px) rotate(-6deg);transition:none}
 #gun.rel{transform:translateX(-30%) translateY(60%) rotate(18deg);transition:transform .35s}
+#gun img.wimg{position:absolute;left:50%;bottom:0;height:100%;width:auto;max-width:none;transform:translateX(-50%);display:none;filter:drop-shadow(0 6px 14px rgba(0,0,0,.45))}
+#gun.hasimg{width:min(78vw,380px);aspect-ratio:3/4;transform:translateX(-42%)}
+#gun.hasimg.kick{transform:translateX(-42%) translateY(18px) rotate(-3deg)}
+#gun.hasimg.big{transform:translateX(-42%) translateY(40px) rotate(-6deg)}
+#gun.hasimg.rel{transform:translateX(-42%) translateY(60%) rotate(18deg)}
+#gun.hasimg svg.on{display:none}
+#gun.hasimg img.wimg.on{display:block}
 #game.scoped #gun,#game.scoped #wpn{opacity:0}
 #scope{position:absolute;inset:0;pointer-events:none;display:none;background:radial-gradient(circle at 50% 50%,transparent 0,transparent 36vmin,#000 36.4vmin)}
 #scope::before,#scope::after{content:"";position:absolute;background:#000}
@@ -239,6 +246,10 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
     <linearGradient id="gl" x1="0" x2="1"><stop offset="0" stop-color="#141416"/><stop offset=".6" stop-color="#2d2e33"/><stop offset="1" stop-color="#101012"/></linearGradient></defs>
   </svg>
   <div id="gun" aria-hidden="true">
+  <img class="wimg" data-w="pistol" src="https://d8j0ntlcm91z4.cloudfront.net/user_2wyRh0NwdOFJUNk2IxwNfuj7mSL/hf_20261219_123653_2d29fc90-2cfd-4e73-a58f-a559cb385d78.png" alt="" decoding="async">
+  <img class="wimg" data-w="mg" src="https://d8j0ntlcm91z4.cloudfront.net/user_2wyRh0NwdOFJUNk2IxwNfuj7mSL/hf_20261219_123707_d31250b8-7a1a-4dd8-b8f0-9da4b1892e79.png" alt="" decoding="async">
+  <img class="wimg" data-w="sniper" src="https://d8j0ntlcm91z4.cloudfront.net/user_2wyRh0NwdOFJUNk2IxwNfuj7mSL/hf_20261219_123725_29921570-122a-4963-b627-1de465adc322.png" alt="" decoding="async">
+  <img class="wimg" data-w="gren" src="https://d8j0ntlcm91z4.cloudfront.net/user_2wyRh0NwdOFJUNk2IxwNfuj7mSL/hf_20261219_123741_d81ed75e-1336-4b3e-8548-c8e3412cc05a.png" alt="" decoding="async">
   <svg data-w="pistol" viewBox="0 0 200 230">
     <path d="M58 40 L142 40 L150 118 L50 118 Z" fill="url(#sl)"/>
     <rect x="62" y="22" width="76" height="26" rx="4" fill="#232529"/>
@@ -727,6 +738,8 @@ function selectWeapon(k,silent){
   clearTimeout(relT);S.reloading=false;$('gun').classList.remove('rel');
   S.weapon=k;setAim(false);
   document.querySelectorAll('#gun svg').forEach(s=>s.classList.toggle('on',s.dataset.w===k));
+  const im=document.querySelector(`#gun img[data-w=${k}]`);document.querySelectorAll('#gun img').forEach(x=>x.classList.toggle('on',x===im));
+  $('gun').classList.toggle('hasimg',!!(im&&im.complete&&im.naturalWidth));
   $('aimBtn').style.opacity=W[k].grenade?.35:1;
   if(!silent){sfx.swap();S.switching=true;clearTimeout(swapT);swapT=setTimeout(()=>{S.switching=false},SWITCH)}
   hud();
@@ -971,6 +984,7 @@ $('leaveBtn').onclick=leave;
 $('pauseBtn').onclick=()=>{if(performance.now()<S.askUntil){S.askUntil=0;leave();return}S.askUntil=performance.now()+2000};
 
 /* ---------- 시작 ---------- */
+document.querySelectorAll('#gun img').forEach(im=>{im.addEventListener('load',()=>{if(im.dataset.w===S.weapon)$('gun').classList.add('hasimg')});im.addEventListener('error',()=>im.remove())});
 selectWeapon('pistol',true);hud();
 function boot(){initPose();if(!pose){setTimeout(boot,500);return}requestAnimationFrame(loop)}
 boot();loadFace();
