@@ -1,5 +1,5 @@
 // 설치용 최소 서비스 워커: 게임 파일만 캐시하고, 외부(CDN·연결 서버)는 그대로 통과
-const CACHE = 'ltc-v2';
+const CACHE = 'ltc-v4';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
