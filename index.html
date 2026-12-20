@@ -326,7 +326,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   </div>
 </section>
 
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js" crossorigin="anonymous"></script>
 <script>
 {
@@ -359,7 +359,7 @@ const fullAmmo=()=>Object.fromEntries(ORDER.map(k=>[k,W[k].mag]));
 const PFX='lasertagcam-v2-';
 const S={mode:null,id:'me',host:false,me:'',profile:null,P:{},order:[],stats:{},
   weapon:'pistol',ammo:fullAmmo(),reloading:false,switching:false,aim:false,running:false,
-  left:MATCH,person:null,ident:null,lastShot:0,peer:null,conns:[],hostConn:null,camOn:null,stream:null,
+  left:MATCH,person:null,ident:null,lastShot:0,ch:null,hostId:null,camOn:null,stream:null,
   poseReady:false,faceReady:false,timerId:null,askUntil:0,
   yaw:0,pitch:0,gyro:false,items:[],inv:{bandage:0,medkit:0},healing:null,nextSpawn:0,aimItem:null};
 const WP=()=>W[S.weapon];
@@ -570,65 +570,84 @@ $('pSnap').onclick=async()=>{
   $('pSnap').textContent='완료';$('pSnap').disabled=false;$('pCancel').textContent='다시 찍기';
 };
 
-/* ---------- 네트워크 (방장 중계, 최대 3명) ---------- */
+/* ---------- 네트워크 (Supabase 실시간 채널, 최대 3명) ---------- */
+// 폰끼리 직접 연결(WebRTC)은 LTE·회사 와이파이에서 자주 막혀서, 서버를 거치는 실시간 채널을 써요.
+const SB_URL='https://norbmxiohsblcpgxezrn.supabase.co',SB_KEY='sb_publishable_yTIbDuqwKMk7tYIGnhU8gg_mIlK46iX';
+let sb=null;
+function sbc(){if(!sb&&window.supabase)sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:false},realtime:{params:{eventsPerSecond:40}}});return sb}
 function code4(){const c='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let s='';for(let i=0;i<4;i++)s+=c[Math.floor(Math.random()*c.length)];return s}
-function killNet(){S.conns.forEach(c=>{try{c.close()}catch(e){}});try{S.hostConn&&S.hostConn.close()}catch(e){}try{S.peer&&S.peer.destroy()}catch(e){}S.conns=[];S.hostConn=null;S.peer=null}
+const newId=()=>'p'+Math.random().toString(36).slice(2,10);
+let joinTimer=null;
+function killNet(){clearTimeout(joinTimer);if(S.ch){try{S.ch.untrack();sb.removeChannel(S.ch)}catch(e){}}S.ch=null;S.hostId=null}
 function addPlayer(id,pr,isHost){S.P[id]={id,name:String(pr.name||'PLAYER').slice(0,10),thumb:okThumb(pr.thumb)?pr.thumb:null,
   face:Array.isArray(pr.face)&&pr.face.length===128?pr.face.map(Number):null,hist:Array.isArray(pr.hist)&&pr.hist.length===28?pr.hist.map(Number):null,
   host:!!isHost,hp:MAXHP,alive:true}}
 const myProfile=()=>({name:S.me,thumb:S.profile?.thumb,face:S.profile?.face,hist:S.profile?.hist});
 function rosterMsg(){return{t:'roster',players:Object.values(S.P).map(p=>({id:p.id,name:p.name,thumb:p.thumb,face:p.face,hist:p.hist,host:p.host}))}}
-function emit(m){m.from=m.from??S.id;handle(m);
-  if(S.host)S.conns.forEach(c=>{if(c.open)c.send(m)});else if(S.hostConn?.open)S.hostConn.send(m)}
+function sendNet(m){m.from=m.from??S.id;if(S.ch)S.ch.send({type:'broadcast',event:'m',payload:m}).catch(()=>{})}
+function emit(m){m.from=m.from??S.id;handle(m);sendNet(m)}
 function needPhoto(){if(!S.profile){lobbyMsg('먼저 내 사진을 찍어주세요');return true}return false}
-$('createBtn').onclick=()=>{
-  if(needPhoto())return;if(!window.Peer){lobbyMsg('네트워크 라이브러리를 불러오지 못했어요. 새로고침 해주세요.');return}
-  ac();askGyro();killNet();S.me=myName();S.mode='duel';S.host=true;const code=code4();S.P={};
-  lobbyMsg('방을 만드는 중…');
-  const p=new Peer(PFX+code,window.PEER_OPTS||{});S.peer=p;
-  p.on('open',id=>{S.id=id;addPlayer(id,myProfile(),true);$('roomCode').textContent=code;show('room');renderRoom()});
-  p.on('connection',c=>{
-    c.on('data',m=>hostRecv(c,m));
-    c.on('close',()=>hostDrop(c));c.on('error',()=>hostDrop(c));
+function openChannel(code,onReady){
+  const c=sbc();if(!c){lobbyMsg('연결 라이브러리를 불러오지 못했어요. 새로고침 해주세요.');return}
+  const ch=c.channel('lasertag-'+code,{config:{broadcast:{self:false},presence:{key:S.id}}});S.ch=ch;
+  ch.on('broadcast',{event:'m'},({payload})=>recv(payload));
+  ch.on('presence',{event:'leave'},({key})=>gone(key));
+  ch.subscribe(st=>{
+    if(st==='SUBSCRIBED'){ch.track({id:S.id});onReady()}
+    else if(st==='CHANNEL_ERROR'||st==='TIMED_OUT'){if(onScr('lobby'))lobbyMsg('서버 연결에 실패했어요. 인터넷을 확인하고 다시 해주세요.');else $('roomMsg').textContent='서버 연결이 불안정해요…'}
   });
-  p.on('error',e=>{if(onScr('lobby'))lobbyMsg(e.type==='unavailable-id'?'코드가 겹쳤어요. 다시 눌러주세요.':'연결 오류: '+e.type);else $('roomMsg').textContent='연결 오류: '+e.type});
-};
-function hostRecv(c,m){
-  if(!m||typeof m.t!=='string')return;
-  if(m.t==='hello'){
-    if(S.running||Object.keys(S.P).length>=MAXP){c.send({t:'full',reason:S.running?'게임이 이미 진행 중이에요':'방이 가득 찼어요 (최대 3명)'});setTimeout(()=>c.close(),300);return}
-    if(!S.conns.includes(c))S.conns.push(c);addPlayer(c.peer,m,false);
-    const r=rosterMsg();S.conns.forEach(x=>x.open&&x.send(r));renderRoom();return;
-  }
-  if(!S.P[c.peer])return;
-  m.from=c.peer; // 보낸 사람 고정
-  if(!['hit','hp','dead','bye'].includes(m.t))return;
-  if(m.t==='hp'||m.t==='dead')m.id=c.peer;
-  handle(m);S.conns.forEach(x=>{if(x!==c&&x.open)x.send(m)});
 }
-function hostDrop(c){
-  S.conns=S.conns.filter(x=>x!==c);const p=S.P[c.peer];if(!p)return;
+$('createBtn').onclick=()=>{
+  if(needPhoto())return;
+  ac();askGyro();killNet();S.me=myName();S.mode='duel';S.host=true;S.id=newId();S.hostId=S.id;S.P={};
+  const code=code4();lobbyMsg('방을 만드는 중…');
+  openChannel(code,()=>{if(S.P[S.id])return;addPlayer(S.id,myProfile(),true);$('roomCode').textContent=code;lobbyMsg('');show('room');renderRoom()});
+};
+$('joinBtn').onclick=()=>{
+  if(needPhoto())return;
+  const code=$('codeIn').value.trim().toUpperCase();if(code.length!==4){lobbyMsg('4자리 방 코드를 입력하세요');return}
+  ac();askGyro();killNet();S.me=myName();S.mode='duel';S.host=false;S.id=newId();S.P={};lobbyMsg('접속 중…');
+  openChannel(code,()=>{
+    $('roomCode').textContent=code;
+    const hello=()=>sendNet({t:'hello',from:S.id,...myProfile()});hello();
+    let tries=0;clearTimeout(joinTimer);
+    const again=()=>{if(Object.keys(S.P).length||S.mode!=='duel')return;if(++tries>4){lobbyMsg('그 코드의 방을 찾지 못했어요. 코드를 확인하거나 방장이 방을 열어뒀는지 확인해주세요.');killNet();return}hello();joinTimer=setTimeout(again,2000)};
+    joinTimer=setTimeout(again,2000);
+  });
+};
+function recv(m){
+  if(!m||typeof m.t!=='string'||typeof m.from!=='string')return;
+  if(S.host){
+    if(m.t==='hello'){
+      if(S.P[m.from]){sendNet(rosterMsg());return}
+      if(S.running||Object.keys(S.P).length>=MAXP){sendNet({t:'full',to:m.from,from:S.id,reason:S.running?'게임이 이미 진행 중이에요':'방이 가득 찼어요 (최대 3명)'});return}
+      addPlayer(m.from,m,false);sendNet(rosterMsg());renderRoom();return;
+    }
+    if(!S.P[m.from])return;
+    if(m.t==='hp'||m.t==='dead')m.id=m.t==='dead'&&m.id==='dummy'?m.id:m.from;
+    if(m.t==='bye'){gone(m.from);return}
+    if(['hit','hp','dead'].includes(m.t))handle(m);
+    return;
+  }
+  // 참가자
+  if(m.t==='full'){if(m.to===S.id){lobbyMsg(m.reason||'참가할 수 없어요');killNet();S.mode=null;show('lobby')}return}
+  if(m.t==='roster'){
+    if(!Array.isArray(m.players)||!m.players.some(x=>x.id===S.id))return; // 아직 내가 안 들어간 명단
+    clearTimeout(joinTimer);const old=S.P;S.P={};
+    m.players.slice(0,MAXP).forEach(x=>{addPlayer(x.id,x,x.host);if(x.host)S.hostId=x.id;if(old[x.id]){S.P[x.id].hp=old[x.id].hp;S.P[x.id].alive=old[x.id].alive}});
+    if(onScr('lobby')){lobbyMsg('');show('room')}renderRoom();chips();return;
+  }
+  if(m.t==='bye'){gone(m.from);return}
+  if(S.P[m.from])handle(m);
+}
+function gone(id){
+  if(!S.mode||S.mode==='solo')return;
+  if(!S.host){if(id===S.hostId){stopMatch();killNet();S.mode=null;camStop();show('lobby');lobbyMsg('방장과 연결이 끊겼어요')}return}
+  const p=S.P[id];if(!p||id===S.id)return;
   if(S.running&&p.alive)emit({t:'dead',id:p.id,by:null,left:true});
-  delete S.P[c.peer];const r=rosterMsg();S.conns.forEach(x=>x.open&&x.send(r));renderRoom();chips();
+  delete S.P[id];sendNet(rosterMsg());renderRoom();chips();
   feed(`${p.name} 님이 나갔어요`);if(S.running)checkEnd();
 }
-$('joinBtn').onclick=()=>{
-  if(needPhoto())return;if(!window.Peer){lobbyMsg('네트워크 라이브러리를 불러오지 못했어요. 새로고침 해주세요.');return}
-  const code=$('codeIn').value.trim().toUpperCase();if(code.length!==4){lobbyMsg('4자리 방 코드를 입력하세요');return}
-  ac();askGyro();killNet();S.me=myName();S.mode='duel';S.host=false;S.P={};lobbyMsg('접속 중…');
-  const p=new Peer(window.PEER_OPTS||{});S.peer=p;
-  p.on('open',id=>{S.id=id;const c=p.connect(PFX+code,{reliable:true});S.hostConn=c;
-    c.on('open',()=>c.send({t:'hello',...myProfile()}));
-    c.on('data',m=>{if(!m||typeof m.t!=='string')return;
-      if(m.t==='full'){lobbyMsg(m.reason||'참가할 수 없어요');killNet();show('lobby');return}
-      if(m.t==='roster'){$('roomCode').textContent=code;
-        const old=S.P;S.P={};(m.players||[]).forEach(x=>{addPlayer(x.id,x,x.host);if(old[x.id]){S.P[x.id].hp=old[x.id].hp;S.P[x.id].alive=old[x.id].alive}});
-        if(onScr('lobby'))show('room');renderRoom();chips();return}
-      handle(m)});
-    c.on('close',()=>{if(S.mode!=='duel')return;stopMatch();killNet();S.mode=null;camStop();show('lobby');lobbyMsg('방장과 연결이 끊겼어요')});
-  });
-  p.on('error',e=>lobbyMsg(e.type==='peer-unavailable'?'그 코드의 방이 없어요':'연결 오류: '+e.type));
-};
 $('soloBtn').onclick=()=>{
   ac();askGyro();killNet();S.me=myName();S.mode='solo';S.host=true;S.id='me';S.P={};
   addPlayer('me',myProfile(),true);addPlayer('dummy',{name:'연습 타겟'},false);
@@ -976,8 +995,7 @@ $('againBtn').onclick=()=>{ac();if(!S.host)return;
   if(Object.keys(S.P).length<2){$('resNote').textContent='다른 플레이어가 모두 나갔어요';return}
   emit({t:'start',ids:Object.keys(S.P)})};
 function leave(){
-  if(S.host&&S.mode==='duel')S.conns.forEach(c=>{try{c.close()}catch(e){}});
-  else if(S.hostConn?.open)S.hostConn.send({t:'bye'});
+  if(S.mode==='duel')sendNet({t:'bye',from:S.id});
   stopMatch();const mode=S.mode;S.mode=null;killNet();camStop();lobbyMsg('');show('lobby');
 }
 $('leaveBtn').onclick=leave;
